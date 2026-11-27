@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+    <ItemGroup >
+      <None Include="$(MSBuildThisFileDirectory)\ytLib\*.*">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <Visible>false</Visible>
+      </None>
+		<None Include="$(MSBuildThisFileDirectory)\ytLib\inference\*.*">
+			<Link>inference\%(RecursiveDir)%(Filename)%(Extension)</Link>
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Visible>false</Visible>
+		</None>
+     
+		<None Include="$(MSBuildThisFileDirectory)\ytLib\inference\yt_PP-OCRv5_mobile_cls_infer\*.*">
+			<Link>inference\yt_PP-OCRv5_mobile_cls_infer\%(RecursiveDir)%(Filename)%(Extension)</Link>
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Visible>false</Visible>
+		</None>
+	
+      <None Include="$(MSBuildThisFileDirectory)\ytLib\inference\yt_PP-OCRv5_mobile_det_infer\*.*">
+        <Link>inference\yt_PP-OCRv5_mobile_det_infer\%(RecursiveDir)%(Filename)%(Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <Visible>false</Visible>
+      </None>
+      <None Include="$(MSBuildThisFileDirectory)\ytLib\inference\yt_PP-OCRv5_mobile_rec_infer\*.*">
+        <Link>inference\yt_PP-OCRv5_mobile_rec_infer\%(RecursiveDir)%(Filename)%(Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <Visible>false</Visible>
+      </None>
+    <None Include="$(MSBuildThisFileDirectory)\ytLib\inference\yt_SLANet_plus_infer\*.*">
+        <Link>inference\yt_SLANet_plus_infer\%(RecursiveDir)%(Filename)%(Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Visible>false</Visible>
+    </None>
+      <None Include="$(MSBuildThisFileDirectory)\ytLib\inference\yt_UVDoc_infer\*.*">
+        <Link>inference\yt_UVDoc_infer\%(RecursiveDir)%(Filename)%(Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <Visible>false</Visible>
+      </None>
+    </ItemGroup>
+</Project>

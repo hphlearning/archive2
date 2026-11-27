@@ -1,0 +1,10 @@
+D:\code\Project\Archive\Archive\Archive\bin\Release\Archive.exe.config
+D:\code\Project\Archive\Archive\Archive\bin\Release\Archive.exe
+D:\code\Project\Archive\Archive\Archive\bin\Release\Archive.pdb
+D:\code\Project\Archive\Archive\Archive\obj\Release\Archive.csproj.AssemblyReference.cache
+D:\code\Project\Archive\Archive\Archive\obj\Release\Archive.Form1.resources
+D:\code\Project\Archive\Archive\Archive\obj\Release\Archive.Properties.Resources.resources
+D:\code\Project\Archive\Archive\Archive\obj\Release\Archive.csproj.GenerateResource.cache
+D:\code\Project\Archive\Archive\Archive\obj\Release\Archive.csproj.CoreCompileInputs.cache
+D:\code\Project\Archive\Archive\Archive\obj\Release\Archive.exe
+D:\code\Project\Archive\Archive\Archive\obj\Release\Archive.pdb
