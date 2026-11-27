@@ -10,10 +10,10 @@ echo.
 echo Before start:
 echo   1. WeChat must be logged in and its window visible
 echo   2. Do NOT move mouse or use keyboard while running
-echo   3. Photos are auto-sorted into date folders (e.g. 2026-11-18)
-echo      under the inbox folder, by reading the date watermark.
+echo   3. Only TODAY's photos are fetched, saved into today's date
+echo      folder (e.g. 2026-11-27). Stops automatically at yesterday.
 echo   4. After fetching, open Archive software and use
-echo      "Load image folder" to select the date folder you want.
+echo      "Load image folder" to select today's date folder.
 echo.
 echo To change group / save folder: edit DEFAULT_GROUP / DEFAULT_OUT
 echo near line 37 of wechat_fetch.py (a UTF-8 text file).

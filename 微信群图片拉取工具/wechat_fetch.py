@@ -280,6 +280,44 @@ def detect_photo_boxes(win, debug=False):
     return [(left + x + w // 2, top + y + h // 2) for x, y, w, h in boxes]
 
 
+def read_day_labels(win):
+    """读取聊天区里居中的时间分隔标签，返回 [(屏幕y, 文本), ...]
+
+    微信聊天区的时间标签（如 "昨天17:39"、"06:46"）是居中灰色小字。
+    识别方法：OCR 结果里文字水平中心接近聊天区中心的即为时间标签。
+    """
+    import numpy as np
+    left, top, right, bottom = get_msg_rect(win)
+    img = ImageGrab.grab(bbox=(left, top, right, bottom)).convert("RGB")
+    res, _ = get_ocr()(np.array(img))
+    cx = (left + right) / 2  # 聊天区水平中心（屏幕坐标）
+    labels = []
+    for item in (res or []):
+        box, text, score = item[0], item[1], float(item[2])
+        if score < 0.4:
+            continue
+        xs = [p[0] for p in box]
+        x_screen = min(xs) + left
+        w = max(xs) - min(xs)
+        center_x = x_screen + w / 2
+        if abs(center_x - cx) < 100:  # 居中文字
+            y_screen = min(p[1] for p in box) + top
+            labels.append((y_screen, text.strip()))
+    labels.sort()
+    return labels
+
+
+def is_older_day_label(text):
+    """判断时间标签是否表示"今天之前"（昨/前天/具体日期/星期）"""
+    import re
+    if any(k in text for k in ("昨天", "前天", "星期", "周")):
+        return True
+    # "11月26日"、"11/26" 这类明确日期（但纯 "06:46" 不算）
+    if re.search(r"\d{1,2}\s*月\s*\d{1,2}\s*日?", text) or re.fullmatch(r"\d{1,2}/\d{1,2}", text):
+        return True
+    return False
+
+
 def get_viewer():
     for w in auto.GetRootControl().GetChildren():
         try:
@@ -312,8 +350,11 @@ def wait_file(path, timeout=8):
     return False
 
 
-def save_current_picture(viewer, dest_dir, seen_hashes, index):
-    """查看器里 Ctrl+C 复制图片，识别水印日期后按日期分文件夹保存"""
+def save_current_picture(viewer, dest_dir, seen_hashes, index, force_date=None):
+    """查看器里 Ctrl+C 复制图片，按日期分文件夹保存
+
+    force_date: 若指定（YYYY-MM-DD），强制存入该日期文件夹（用于无水印图按发送日存今天）
+    """
     pyautogui.hotkey("ctrl", "c")
     time.sleep(0.5)
     clip = ImageGrab.grabclipboard()
@@ -345,7 +386,7 @@ def save_current_picture(viewer, dest_dir, seen_hashes, index):
         log("  ↷ 遇到已归档过的图片")
         return "duplicate"
 
-    date_str = detect_date(tmp)
+    date_str = force_date or detect_date(tmp)
     day_dir = os.path.join(dest_dir, date_str) if date_str else os.path.join(dest_dir, "未识别日期")
     os.makedirs(day_dir, exist_ok=True)
     target = os.path.join(day_dir, name)
@@ -431,11 +472,140 @@ def fetch(group_name, out_dir, max_count, dry_run=False):
     log(f"完成：新保存 {saved} 张图片 → {out_dir}")
 
 
+def fetch_by_day(group_name, out_dir, max_count, target_date=None, dry_run=False):
+    """按发送日收集：从最新图片往上收，遇到"昨天"时间标签即停止。
+
+    - 今天发的图（无论水印日期、无论有无水印）统一存到 target_date 文件夹
+    - 遇到"昨天/前天/具体日期"标签下方的第一批图停止，不收昨天及更早的图
+    """
+    target_date = target_date or time.strftime("%Y-%m-%d")
+    day_dir = os.path.join(out_dir, target_date)
+    os.makedirs(day_dir, exist_ok=True)
+
+    cleanup_windows()
+    win = find_wechat()
+    if not win:
+        raise RuntimeError("微信未运行或未登录")
+    focus_wechat(win)
+    win = find_wechat()
+    open_group(win, group_name)
+    scroll_to_bottom(win)
+
+    # 去重：递归扫描所有日期文件夹
+    seen = set()
+    for root, dirs, files in os.walk(out_dir):
+        for f in files:
+            if f.lower().endswith((".jpg", ".png")):
+                try:
+                    seen.add(md5_of(os.path.join(root, f)))
+                except Exception:
+                    pass
+    log(f"已有 {len(seen)} 张历史图片，今天日期: {target_date}")
+
+    first_boxes = detect_photo_boxes(win, debug=dry_run)
+    if not first_boxes:
+        raise RuntimeError("聊天区没有识别到图片（可把微信窗口最大化后再试）")
+    log(f"本屏识别到 {len(first_boxes)} 个图片位置")
+    if dry_run:
+        labels0 = read_day_labels(win)
+        log(f"聊天区时间标签: {[t for _, t in labels0]}")
+        return
+
+    saved = 0
+    index = 0
+    stop = False
+    scroll_round = 0
+    max_scroll = 40  # 最多滚动屏数，防止死循环
+    processed_digests = set()  # 本轮已点开过的图片哈希，避免滚动后重复识别
+
+    def scroll_up_one_screen():
+        """向上滚动，直到聊天区内容确实变化（用图片位置和标签指纹判断）"""
+        left, top, right, bottom = get_msg_rect(win)
+        pyautogui.moveTo((left + right) // 2, (top + bottom) // 2)
+        before = tuple(sorted(round(y / 20) for _, y in detect_photo_boxes(win)))
+        for attempt in range(6):
+            # 小步滚动（约 1/3 视口），确保不漏掉中间的图；哈希去重会跳过已处理的
+            for _ in range(3):
+                pyautogui.scroll(25)
+                time.sleep(0.04)
+            time.sleep(0.4)
+            after = tuple(sorted(round(y / 20) for _, y in detect_photo_boxes(win)))
+            if after != before:
+                return True
+        return False
+
+    while not stop and saved < max_count and scroll_round < max_scroll:
+        scroll_round += 1
+
+        # 每屏都重新读取时间标签和图片位置（滚动后坐标会变）
+        labels = read_day_labels(win)
+        log(f"第{scroll_round}屏 时间标签: {[t for _, t in labels]}")
+        has_yesterday_label = any(is_older_day_label(t) for _, t in labels)
+
+        boxes = detect_photo_boxes(win)
+        if not boxes:
+            log("本屏无图片，向上滚动继续")
+        else:
+            log(f"第{scroll_round}屏 识别到 {len(boxes)} 张图片，从下往上处理")
+
+        # 从下往上（最新→最旧）处理本屏图片
+        for x, y in reversed(boxes):
+            if saved >= max_count:
+                stop = True
+                break
+            # 判断这张图属于哪一天：看它上方最近的时间标签
+            # 标签标记"其下方那一批消息"的日期；图上方最近的标签决定图的日期
+            above = [(ly, t) for ly, t in labels if ly < y]
+            if above:
+                nearest_label = max(above, key=lambda item: item[0])[1]
+                if is_older_day_label(nearest_label):
+                    log(f"图片(y={y})属于[{nearest_label}]（昨天及更早），停止，不收")
+                    stop = True
+                    break
+
+            index += 1
+            pyautogui.click(x, y)
+            time.sleep(1.0)
+            viewer = get_viewer()
+            if not viewer:
+                log("  ⚠ 查看器未打开，跳过")
+                continue
+            result = save_current_picture(viewer, out_dir, seen, index, force_date=target_date)
+            pyautogui.press("esc")
+            time.sleep(0.4)
+
+            if result == "saved":
+                saved += 1
+            elif result == "duplicate":
+                # 已归档图：可能是滚动后重复识别，不算失败，继续看下一张
+                log("  ↷ 已归档过，继续")
+            else:
+                log("  ⚠ 读取失败，继续")
+
+        if stop:
+            break
+
+        # 本屏已出现"昨天"标签且已处理完今天的图 → 收工，不再往上翻
+        if has_yesterday_label:
+            log("本屏已出现昨天日期标签，今天的图已收完，停止")
+            break
+
+        # 向上滚动一屏，继续往更早的消息翻
+        if not scroll_up_one_screen():
+            log("已滚动到聊天记录顶部，停止")
+            break
+
+    restore_wechat(win)
+    log(f"完成：新保存 {saved} 张图片 → {day_dir}")
+
+
 def main():
-    ap = argparse.ArgumentParser(description="微信群打卡图片批量拉取器")
+    ap = argparse.ArgumentParser(description="微信群打卡图片批量拉取器（按发送日收集）")
     ap.add_argument("--group", default=DEFAULT_GROUP, help="群名（与微信会话列表一致）")
     ap.add_argument("--out", default=DEFAULT_OUT, help="图片保存目录")
     ap.add_argument("--max", type=int, default=50, help="最多拉取多少张（默认50）")
+    ap.add_argument("--date", default=None, help="目标日期 YYYY-MM-DD（默认今天，今天发的图都存这里）")
+    ap.add_argument("--all", action="store_true", help="旧模式：按水印日期分文件夹，翻到重复即停（不按昨天边界）")
     ap.add_argument("--dry-run", action="store_true", help="只识别图片位置并生成预览图，不点击不保存")
     args = ap.parse_args()
 
@@ -445,7 +615,10 @@ def main():
     log("-" * 56)
 
     try:
-        fetch(args.group, args.out, args.max, args.dry_run)
+        if args.all:
+            fetch(args.group, args.out, args.max, args.dry_run)
+        else:
+            fetch_by_day(args.group, args.out, args.max, args.date, args.dry_run)
     except Exception as e:
         log(f"失败: {e}")
         sys.exit(1)
