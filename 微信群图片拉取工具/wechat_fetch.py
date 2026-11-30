@@ -284,25 +284,47 @@ def read_day_labels(win):
     """读取聊天区里居中的时间分隔标签，返回 [(屏幕y, 文本), ...]
 
     微信聊天区的时间标签（如 "昨天17:39"、"06:46"）是居中灰色小字。
-    识别方法：OCR 结果里文字水平中心接近聊天区中心的即为时间标签。
+    先整屏 OCR；识别不到时，再对"中间竖条"放大 3 倍 OCR 兜底，
+    避免灰色小字因置信度低而漏掉，导致翻过"昨天"边界。
     """
     import numpy as np
     left, top, right, bottom = get_msg_rect(win)
     img = ImageGrab.grab(bbox=(left, top, right, bottom)).convert("RGB")
-    res, _ = get_ocr()(np.array(img))
-    cx = (left + right) / 2  # 聊天区水平中心（屏幕坐标）
+    w, h = img.size
+    cx_screen = (left + right) / 2
     labels = []
-    for item in (res or []):
-        box, text, score = item[0], item[1], float(item[2])
-        if score < 0.4:
-            continue
-        xs = [p[0] for p in box]
-        x_screen = min(xs) + left
-        w = max(xs) - min(xs)
-        center_x = x_screen + w / 2
-        if abs(center_x - cx) < 100:  # 居中文字
-            y_screen = min(p[1] for p in box) + top
-            labels.append((y_screen, text.strip()))
+    seen_keys = set()
+
+    def collect(res, scale=1.0, crop_offset_x=0, min_score=0.35):
+        for item in (res or []):
+            box, text, score = item[0], item[1], float(item[2])
+            if score < min_score:
+                continue
+            xs = [p[0] for p in box]
+            ys = [p[1] for p in box]
+            x_screen = min(xs) / scale + left + crop_offset_x
+            bw = (max(xs) - min(xs)) / scale
+            center_x = x_screen + bw / 2
+            if abs(center_x - cx_screen) > 140:  # 居中文字
+                continue
+            y_screen = min(ys) / scale + top
+            key = (round(y_screen / 10), text.strip())
+            if key not in seen_keys:
+                seen_keys.add(key)
+                labels.append((y_screen, text.strip()))
+
+    # 第一遍：整屏 OCR
+    res, _ = get_ocr()(np.array(img))
+    collect(res)
+
+    # 兜底：只取中间竖条放大 3 倍再 OCR（时间标签一定在中间）
+    if not labels:
+        x0 = max(0, w // 2 - 200)
+        x1 = min(w, w // 2 + 200)
+        strip = img.crop((x0, 0, x1, h)).resize(((x1 - x0) * 3, h * 3))
+        res2, _ = get_ocr()(np.array(strip))
+        collect(res2, scale=3.0, crop_offset_x=x0, min_score=0.30)
+
     labels.sort()
     return labels
 
@@ -515,7 +537,7 @@ def fetch_by_day(group_name, out_dir, max_count, target_date=None, dry_run=False
     index = 0
     stop = False
     scroll_round = 0
-    max_scroll = 40  # 最多滚动屏数，防止死循环
+    max_scroll = 1000  # 最多滚动屏数，防止死循环（原来 40 会导致上方图片没收就停）
     processed_digests = set()  # 本轮已点开过的图片哈希，避免滚动后重复识别
 
     def scroll_up_one_screen():
@@ -596,6 +618,8 @@ def fetch_by_day(group_name, out_dir, max_count, target_date=None, dry_run=False
             break
 
     restore_wechat(win)
+    if scroll_round >= max_scroll and not stop:
+        log(f"⚠ 已翻满 {max_scroll} 屏上限，上方可能还有图片未收集；请再次运行继续往上翻")
     log(f"完成：新保存 {saved} 张图片 → {day_dir}")
 
 
